@@ -4,15 +4,12 @@ import { z } from "zod";
 import { authenticateApiKey } from "@/lib/auth";
 import { handleApiError } from "@/lib/errors";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { parseJsonBody } from "@/lib/validation";
+import { parseJsonBody, decimalString } from "@/lib/validation";
 import { creditWallet } from "@/lib/wallet";
 
 const creditSchema = z.object({
-  amount: z
-    .union([z.string(), z.number()])
-    .transform((val) => new Prisma.Decimal(val))
-    .refine((d) => d.gt(0), { message: "amount must be greater than 0" }),
-  referenceId: z.string().trim().max(128).optional(),
+  amount: decimalString({ exclusiveMin: 0, max: 1_000_000, maxDecimals: 8 }),
+  referenceId: z.string().trim().min(1).max(128).optional(),
   description: z.string().trim().max(256).optional(),
 });
 
@@ -21,8 +18,9 @@ export async function POST(
   context: { params: { externalId: string } }
 ) {
   try {
-    checkRateLimit(`v1:${getClientIp(request)}`);
-    const { developerId } = await authenticateApiKey(request);
+    checkRateLimit(`ip:${getClientIp(request)}`);
+    const { developerId, apiKeyId } = await authenticateApiKey(request);
+    checkRateLimit(`key:${apiKeyId}`);
     const { externalId } = context.params;
     const body = await parseJsonBody(request, creditSchema);
 

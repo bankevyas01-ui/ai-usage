@@ -50,7 +50,12 @@ vi.mock("@/lib/db", async () => {
       apiKey: {
         findUnique: vi.fn(async ({ where }: { where: { keyHash: string } }) => {
           if (where.keyHash === KEY_HASH) {
-            return { id: "key_1", developerId: "dev_1", revokedAt: null };
+            return {
+              id: "key_1",
+              developerId: "dev_1",
+              lastUsedAt: new Date(),
+              revokedAt: null,
+            };
           }
           return null;
         }),
@@ -69,6 +74,32 @@ vi.mock("@/lib/db", async () => {
           createdAt: new Date(),
         })),
       },
+      usageEvent: {
+        findUnique: vi.fn(async ({ where }: { where: { eventId: string } }) => {
+          const ev = state.usageEvents.get(where.eventId);
+          if (!ev) return null;
+          return {
+            ...ev,
+            customer: {
+              wallet: { id: "wallet_1", balance: state.walletBalance },
+            },
+          };
+        }),
+      },
+      walletTransaction: {
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { referenceId: string };
+          }) => {
+            const found = state.transactions.find(
+              (t) => t.referenceId === where.referenceId
+            );
+            return found ? { balanceAfter: found.balanceAfter } : null;
+          }
+        ),
+      },
       $transaction: vi.fn(
         async (fn: (tx: unknown) => Promise<unknown>) => {
           // Simulate row-level lock serialization on the wallet
@@ -86,7 +117,7 @@ vi.mock("@/lib/db", async () => {
                   return {
                     ...ev,
                     customer: {
-                      wallet: { balance: state.walletBalance },
+                      wallet: { id: "wallet_1", balance: state.walletBalance },
                     },
                   };
                 },
@@ -100,6 +131,9 @@ vi.mock("@/lib/db", async () => {
                     cost: Prisma.Decimal;
                   };
                 }) => {
+                  if (state.usageEvents.has(data.eventId)) {
+                    throw { code: "P2002" };
+                  }
                   state.usageEvents.set(data.eventId, {
                     eventId: data.eventId,
                     developerId: data.developerId,
@@ -130,6 +164,16 @@ vi.mock("@/lib/db", async () => {
                 },
               },
               walletTransaction: {
+                findFirst: async ({
+                  where,
+                }: {
+                  where: { referenceId: string };
+                }) => {
+                  const found = state.transactions.find(
+                    (t) => t.referenceId === where.referenceId
+                  );
+                  return found ? { balanceAfter: found.balanceAfter } : null;
+                },
                 create: async ({
                   data,
                 }: {
@@ -284,5 +328,75 @@ describe("POST /api/v1/usage", () => {
     expect(state.usageEvents.size).toBe(2);
     expect(state.transactions).toHaveLength(2);
     expect(state.walletBalance.toFixed(8)).toBe("0.00300000");
+  });
+
+  it("handles 10 concurrent duplicate eventId requests: 1 event, 1 deduction, identical bodies, historical balanceAfter (F2)", async () => {
+    const payload = {
+      eventId: "evt_dup_race_10",
+      customerId: "cust_demo_001",
+      provider: "openai",
+      model: "gpt-4o",
+      inputTokens: 1000,
+      outputTokens: 0, // $0.0025
+    };
+
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, (_, idx) =>
+        usagePost(makeUsageRequest(payload, `10.2.0.${idx + 1}`))
+      )
+    );
+
+    const bodies = await Promise.all(responses.map((r) => r.json()));
+    for (const res of responses) {
+      expect([200, 201]).toContain(res.status);
+    }
+    for (const body of bodies) {
+      expect(body).toEqual({
+        eventId: "evt_dup_race_10",
+        cost: "0.00250000",
+        remainingBalance: "0.01750000",
+      });
+    }
+
+    expect(state.usageEvents.size).toBe(1);
+    expect(state.transactions).toHaveLength(1);
+    expect(state.walletBalance.toFixed(8)).toBe("0.01750000");
+
+    // Charge a second event, then replay the first eventId and verify historical balanceAfter is returned
+    await usagePost(
+      makeUsageRequest(
+        { ...payload, eventId: "evt_second_charge" },
+        "10.2.0.50"
+      )
+    );
+    expect(state.walletBalance.toFixed(8)).toBe("0.01500000");
+
+    const replayFirst = await usagePost(makeUsageRequest(payload, "10.2.0.51"));
+    expect(replayFirst.status).toBe(200);
+    expect(await replayFirst.json()).toEqual({
+      eventId: "evt_dup_race_10",
+      cost: "0.00250000",
+      remainingBalance: "0.01750000",
+    });
+  });
+
+  it("rejects usage metadata larger than 16 KB with 400 validation_error (F8)", async () => {
+    const req = makeUsageRequest(
+      {
+        eventId: "evt_big_meta",
+        customerId: "cust_demo_001",
+        provider: "openai",
+        model: "gpt-4o",
+        inputTokens: 100,
+        outputTokens: 100,
+        metadata: { blob: "x".repeat(20_000) },
+      },
+      "10.3.0.1"
+    );
+
+    const res = await usagePost(req);
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.error).toBe("validation_error");
   });
 });

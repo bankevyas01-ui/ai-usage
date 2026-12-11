@@ -48,6 +48,29 @@ describe("Pricing & calculateCost", () => {
     ).toThrowError(AppError);
   });
 
+  it("handles tiny token counts and rounds to 8 decimal places (ROUND_HALF_UP)", () => {
+    // 1 input token @ $0.00015/1K = $0.00000015 (exact at 8 decimals)
+    const tinyExact = computeCostFromRates(1, 0, {
+      inputPricePer1K: "0.00015",
+      outputPricePer1K: "0.0006",
+    });
+    expect(tinyExact.toFixed(8)).toBe("0.00000015");
+
+    // 1 input token @ $0.000005/1K = $0.000000005 -> rounds half-up to $0.00000001
+    const halfUp = computeCostFromRates(1, 0, {
+      inputPricePer1K: "0.000005",
+      outputPricePer1K: "0",
+    });
+    expect(halfUp.toFixed(8)).toBe("0.00000001");
+
+    // 1 input token @ $0.000004/1K = $0.000000004 -> rounds to $0.00000000
+    const roundDown = computeCostFromRates(1, 0, {
+      inputPricePer1K: "0.000004",
+      outputPricePer1K: "0",
+    });
+    expect(roundDown.toFixed(8)).toBe("0.00000000");
+  });
+
   it("looks up developer pricing and calculates cost", async () => {
     vi.mocked(prisma.modelPricing.findUnique).mockResolvedValue({
       id: "price_1",

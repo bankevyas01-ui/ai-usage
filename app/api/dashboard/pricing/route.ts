@@ -4,19 +4,13 @@ import { z } from "zod";
 import { getCurrentDeveloper } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { AppError, handleApiError } from "@/lib/errors";
-import { parseJsonBody } from "@/lib/validation";
+import { parseJsonBody, decimalString } from "@/lib/validation";
 
 const upsertPricingSchema = z.object({
   provider: z.enum(["openai", "anthropic", "google", "custom"]),
   model: z.string().trim().min(1).max(128),
-  inputPricePer1K: z
-    .union([z.string(), z.number()])
-    .transform((val) => new Prisma.Decimal(val))
-    .refine((d) => d.gte(0), { message: "Price must be non-negative" }),
-  outputPricePer1K: z
-    .union([z.string(), z.number()])
-    .transform((val) => new Prisma.Decimal(val))
-    .refine((d) => d.gte(0), { message: "Price must be non-negative" }),
+  inputPricePer1K: decimalString({ min: 0, max: 10_000, maxDecimals: 8 }),
+  outputPricePer1K: decimalString({ min: 0, max: 10_000, maxDecimals: 8 }),
   currency: z.string().trim().length(3).default("USD"),
 });
 

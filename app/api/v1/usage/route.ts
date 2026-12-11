@@ -8,6 +8,8 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { parseJsonBody } from "@/lib/validation";
 import { recordUsageAndDeduct } from "@/lib/wallet";
 
+const MAX_METADATA_BYTES = 16_384; // 16 KB
+
 const usageEventSchema = z.object({
   eventId: z.string().trim().min(1).max(128),
   customerId: z.string().trim().min(1).max(128),
@@ -15,13 +17,21 @@ const usageEventSchema = z.object({
   model: z.string().trim().min(1).max(128),
   inputTokens: z.number().int().min(0),
   outputTokens: z.number().int().min(0),
-  metadata: z.record(z.unknown()).optional().default({}),
+  metadata: z
+    .record(z.unknown())
+    .optional()
+    .default({})
+    .refine(
+      (val) => Buffer.byteLength(JSON.stringify(val), "utf8") <= MAX_METADATA_BYTES,
+      { message: "metadata must not exceed 16 KB when serialized" }
+    ),
 });
 
 export async function POST(request: Request) {
   try {
-    checkRateLimit(`v1:${getClientIp(request)}`);
-    const { developerId } = await authenticateApiKey(request);
+    checkRateLimit(`ip:${getClientIp(request)}`);
+    const { developerId, apiKeyId } = await authenticateApiKey(request);
+    checkRateLimit(`key:${apiKeyId}`);
     const body = await parseJsonBody(request, usageEventSchema);
 
     const cost = await calculateCost(

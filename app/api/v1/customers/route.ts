@@ -16,8 +16,9 @@ const createCustomerSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    checkRateLimit(`v1:${getClientIp(request)}`);
-    const { developerId } = await authenticateApiKey(request);
+    checkRateLimit(`ip:${getClientIp(request)}`);
+    const { developerId, apiKeyId } = await authenticateApiKey(request);
+    checkRateLimit(`key:${apiKeyId}`);
     const body = await parseJsonBody(request, createCustomerSchema);
 
     const existing = await prisma.customer.findUnique({

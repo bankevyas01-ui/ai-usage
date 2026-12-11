@@ -30,7 +30,9 @@ export function computeCostFromRates(
     .div(1000)
     .mul(outputPrice);
 
-  return inputCost.plus(outputCost);
+  return inputCost
+    .plus(outputCost)
+    .toDecimalPlaces(8, Prisma.Decimal.ROUND_HALF_UP);
 }
 
 export async function calculateCost(

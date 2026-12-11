@@ -28,6 +28,7 @@ export function KeysManager({ initialKeys }: { initialKeys: ApiKeyItem[] }) {
   const [keys, setKeys] = useState<ApiKeyItem[]>(initialKeys);
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [newRawKey, setNewRawKey] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,17 +74,24 @@ export function KeysManager({ initialKeys }: { initialKeys: ApiKeyItem[] }) {
 
   async function handleRevoke(id: string) {
     setError(null);
-    const res = await fetch(`/api/dashboard/keys/${id}/revoke`, {
-      method: "POST",
-    });
-    if (!res.ok) {
-      setError("Failed to revoke API key.");
-      return;
+    setRevokingId(id);
+    try {
+      const res = await fetch(`/api/dashboard/keys/${id}/revoke`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.message ?? "Failed to revoke API key.");
+        return;
+      }
+      setKeys((prev) =>
+        prev.map((k) => (k.id === id ? { ...k, revokedAt: data.revokedAt } : k))
+      );
+    } catch {
+      setError("Network error while revoking API key.");
+    } finally {
+      setRevokingId(null);
     }
-    const data = await res.json();
-    setKeys((prev) =>
-      prev.map((k) => (k.id === id ? { ...k, revokedAt: data.revokedAt } : k))
-    );
   }
 
   async function copyKey() {
@@ -186,10 +194,11 @@ export function KeysManager({ initialKeys }: { initialKeys: ApiKeyItem[] }) {
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={revokingId === k.id}
                           onClick={() => handleRevoke(k.id)}
                         >
                           <ShieldOff className="mr-1.5 h-3.5 w-3.5" />
-                          Revoke
+                          {revokingId === k.id ? "Revoking..." : "Revoke"}
                         </Button>
                       )}
                     </TableCell>

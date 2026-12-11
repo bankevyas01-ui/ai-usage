@@ -51,6 +51,7 @@ export async function authenticateApiKey(
     select: {
       id: true,
       developerId: true,
+      lastUsedAt: true,
       revokedAt: true,
     },
   });
@@ -63,11 +64,17 @@ export async function authenticateApiKey(
     throw new AppError("api_key_revoked", "API key has been revoked.", 401);
   }
 
-  // Update lastUsedAt without blocking the critical path if it fails
-  await prisma.apiKey.update({
-    where: { id: apiKey.id },
-    data: { lastUsedAt: new Date() },
-  });
+  // Throttle lastUsedAt updates to at most once every 5 minutes per key
+  const fiveMinutesMs = 5 * 60 * 1000;
+  if (
+    !apiKey.lastUsedAt ||
+    Date.now() - apiKey.lastUsedAt.getTime() > fiveMinutesMs
+  ) {
+    await prisma.apiKey.update({
+      where: { id: apiKey.id },
+      data: { lastUsedAt: new Date() },
+    });
+  }
 
   return {
     developerId: apiKey.developerId,

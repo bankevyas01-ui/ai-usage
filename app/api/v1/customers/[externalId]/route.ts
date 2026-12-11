@@ -10,8 +10,9 @@ export async function GET(
   context: { params: { externalId: string } }
 ) {
   try {
-    checkRateLimit(`v1:${getClientIp(request)}`);
-    const { developerId } = await authenticateApiKey(request);
+    checkRateLimit(`ip:${getClientIp(request)}`);
+    const { developerId, apiKeyId } = await authenticateApiKey(request);
+    checkRateLimit(`key:${apiKeyId}`);
     const { externalId } = context.params;
 
     const customer = await prisma.customer.findUnique({
