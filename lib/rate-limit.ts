@@ -10,7 +10,7 @@ export interface RateLimiter {
     identifier: string,
     maxRequests?: number,
     windowMs?: number
-  ): RateLimitResult;
+  ): RateLimitResult | Promise<RateLimitResult>;
 }
 
 interface RateLimitBucket {
@@ -68,13 +68,72 @@ export class InMemoryRateLimiter implements RateLimiter {
   }
 }
 
-export const rateLimiter: RateLimiter = new InMemoryRateLimiter();
+export class UpstashRateLimiter implements RateLimiter {
+  constructor(
+    private readonly restUrl: string,
+    private readonly restToken: string
+  ) {}
+
+  async check(
+    identifier: string,
+    maxRequests: number = DEFAULT_MAX_REQUESTS,
+    windowMs: number = DEFAULT_WINDOW_MS
+  ): Promise<RateLimitResult> {
+    const windowKey = `rl:${identifier}:${Math.floor(Date.now() / windowMs)}`;
+    const expireSec = Math.ceil(windowMs / 1000);
+
+    const res = await fetch(`${this.restUrl}/pipeline`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.restToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify([
+        ["INCR", windowKey],
+        ["EXPIRE", windowKey, expireSec, "NX"],
+      ]),
+    });
+
+    if (!res.ok) {
+      return { remaining: maxRequests, resetAt: Date.now() + windowMs };
+    }
+
+    const data = (await res.json()) as Array<{ result?: number }>;
+    const count = Number(data?.[0]?.result ?? 1);
+    const resetAt = (Math.floor(Date.now() / windowMs) + 1) * windowMs;
+
+    if (count > maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((resetAt - Date.now()) / 1000));
+      throw new AppError(
+        "rate_limit_exceeded",
+        `Rate limit exceeded. Retry after ${retryAfterSec}s.`,
+        429,
+        { retryAfter: retryAfterSec }
+      );
+    }
+
+    return { remaining: Math.max(0, maxRequests - count), resetAt };
+  }
+}
+
+const inMemoryFallback = new InMemoryRateLimiter();
+
+function createRateLimiter(): RateLimiter {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  if (url && token) {
+    return new UpstashRateLimiter(url, token);
+  }
+  return inMemoryFallback;
+}
+
+export const rateLimiter: RateLimiter = createRateLimiter();
 
 export function checkRateLimit(
   identifier: string,
   maxRequests: number = DEFAULT_MAX_REQUESTS,
   windowMs: number = DEFAULT_WINDOW_MS
-): RateLimitResult {
+): RateLimitResult | Promise<RateLimitResult> {
   return rateLimiter.check(identifier, maxRequests, windowMs);
 }
 

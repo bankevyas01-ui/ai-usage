@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import {
   Activity,
+  BookOpen,
+  CreditCard,
   DollarSign,
   KeyRound,
   LayoutDashboard,
@@ -18,8 +20,10 @@ const navItems = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/usage", label: "Usage Logs", icon: Activity },
   { href: "/dashboard/customers", label: "Customers", icon: Users },
+  { href: "/dashboard/billing", label: "Billing & Ledger", icon: CreditCard },
   { href: "/dashboard/pricing", label: "Model Pricing", icon: DollarSign },
   { href: "/dashboard/keys", label: "API Keys", icon: KeyRound },
+  { href: "/docs", label: "API Docs", icon: BookOpen },
 ];
 
 export function DashboardNav({

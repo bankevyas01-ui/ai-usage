@@ -24,6 +24,17 @@ async function main() {
     },
   });
 
+  // 1b. Seed default alert settings for demo developer
+  await prisma.alertSettings.upsert({
+    where: { developerId: developer.id },
+    update: {},
+    create: {
+      developerId: developer.id,
+      lowBalanceEmail: demoEmail,
+      alertThreshold: new Prisma.Decimal("5.00000000"),
+    },
+  });
+
   // 2. Seed default model pricing
   for (const item of DEFAULT_MODEL_PRICING) {
     await prisma.modelPricing.upsert({

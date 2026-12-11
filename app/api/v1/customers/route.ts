@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { authenticateApiKey } from "@/lib/auth";
+import { corsPreflightResponse, withCors } from "@/lib/cors";
 import { prisma } from "@/lib/db";
 import { AppError, handleApiError } from "@/lib/errors";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -14,11 +15,15 @@ const createCustomerSchema = z.object({
   currency: z.string().trim().length(3).default("USD"),
 });
 
+export async function OPTIONS(request: Request) {
+  return corsPreflightResponse(request);
+}
+
 export async function POST(request: Request) {
   try {
-    checkRateLimit(`ip:${getClientIp(request)}`);
+    await checkRateLimit(`ip:${getClientIp(request)}`);
     const { developerId, apiKeyId } = await authenticateApiKey(request);
-    checkRateLimit(`key:${apiKeyId}`);
+    await checkRateLimit(`key:${apiKeyId}`);
     const body = await parseJsonBody(request, createCustomerSchema);
 
     const existing = await prisma.customer.findUnique({
@@ -56,24 +61,27 @@ export async function POST(request: Request) {
       },
     });
 
-    return NextResponse.json(
-      {
-        id: customer.id,
-        externalId: customer.externalId,
-        email: customer.email,
-        name: customer.name,
-        createdAt: customer.createdAt,
-        wallet: customer.wallet
-          ? {
-              id: customer.wallet.id,
-              balance: new Prisma.Decimal(customer.wallet.balance).toFixed(8),
-              currency: customer.wallet.currency,
-            }
-          : null,
-      },
-      { status: 201 }
+    return withCors(
+      NextResponse.json(
+        {
+          id: customer.id,
+          externalId: customer.externalId,
+          email: customer.email,
+          name: customer.name,
+          createdAt: customer.createdAt,
+          wallet: customer.wallet
+            ? {
+                id: customer.wallet.id,
+                balance: new Prisma.Decimal(customer.wallet.balance).toFixed(8),
+                currency: customer.wallet.currency,
+              }
+            : null,
+        },
+        { status: 201 }
+      ),
+      request
     );
   } catch (err) {
-    return handleApiError(err);
+    return withCors(handleApiError(err), request);
   }
 }

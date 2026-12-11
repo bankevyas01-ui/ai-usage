@@ -2,7 +2,9 @@ import Link from "next/link";
 import { Prisma } from "@prisma/client";
 import { getCurrentDeveloper } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { createPortalToken } from "@/lib/portal-token";
 import { formatCurrency } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -44,6 +46,22 @@ export default async function CustomersPage({
     prisma.customer.count({ where: { developerId: developer.id } }),
   ]);
 
+  const customerIds = customers.map((c) => c.id);
+  const spendByCustomer = customerIds.length
+    ? await prisma.usageEvent.groupBy({
+        by: ["customerId"],
+        where: { customerId: { in: customerIds } },
+        _sum: { cost: true },
+      })
+    : [];
+
+  const spendMap = new Map(
+    spendByCustomer.map((row) => [
+      row.customerId,
+      new Prisma.Decimal(row._sum.cost ?? 0).toFixed(4),
+    ])
+  );
+
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
 
   return (
@@ -51,8 +69,8 @@ export default async function CustomersPage({
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Customers</h1>
         <p className="text-sm text-muted-foreground">
-          End-users tracked via <code>POST /api/v1/customers</code> and their
-          wallet balances.
+          Per-customer usage, spend, wallet balance, auto top-up status, and
+          hosted customer portal links.
         </p>
       </div>
 
@@ -74,33 +92,60 @@ export default async function CustomersPage({
               <TableHeader>
                 <TableRow>
                   <TableHead>External ID</TableHead>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Email</TableHead>
+                  <TableHead>Requests</TableHead>
+                  <TableHead>Total Spend</TableHead>
                   <TableHead>Wallet Balance</TableHead>
-                  <TableHead>Usage Events</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead>Auto Top-Up</TableHead>
+                  <TableHead className="text-right">Portal</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {customers.map((customer) => {
                   const balance = customer.wallet
-                    ? new Prisma.Decimal(customer.wallet.balance).toFixed(6)
+                    ? new Prisma.Decimal(customer.wallet.balance).toFixed(4)
                     : "0.00";
                   const currency = customer.wallet?.currency ?? "USD";
+                  const totalSpend = spendMap.get(customer.id) ?? "0.0000";
+                  const portalToken = createPortalToken(
+                    developer.id,
+                    customer.externalId
+                  );
 
                   return (
                     <TableRow key={customer.id}>
-                      <TableCell className="font-mono text-xs">
-                        {customer.externalId}
+                      <TableCell>
+                        <Link
+                          href={`/dashboard/customers/${customer.id}`}
+                          className="font-mono text-xs font-medium text-primary hover:underline"
+                        >
+                          {customer.externalId}
+                        </Link>
+                        {customer.email && (
+                          <div className="text-xs text-muted-foreground">
+                            {customer.email}
+                          </div>
+                        )}
                       </TableCell>
-                      <TableCell>{customer.name ?? "—"}</TableCell>
-                      <TableCell>{customer.email ?? "—"}</TableCell>
+                      <TableCell>{customer._count.usageEvents}</TableCell>
+                      <TableCell>{formatCurrency(totalSpend, currency)}</TableCell>
                       <TableCell className="font-medium">
                         {formatCurrency(balance, currency)}
                       </TableCell>
-                      <TableCell>{customer._count.usageEvents}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {customer.createdAt.toLocaleDateString()}
+                      <TableCell>
+                        {customer.wallet?.autoTopupEnabled ? (
+                          <Badge variant="success">Enabled</Badge>
+                        ) : (
+                          <Badge variant="secondary">Off</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Link
+                          href={`/portal/${portalToken}`}
+                          target="_blank"
+                          className="text-xs text-primary hover:underline"
+                        >
+                          Open Portal
+                        </Link>
                       </TableCell>
                     </TableRow>
                   );

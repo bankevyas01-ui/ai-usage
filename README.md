@@ -110,3 +110,35 @@ curl -X POST http://localhost:3000/api/v1/usage \
 ```
 - **Idempotency:** Repeating the same `eventId` returns `200` with the original result without charging again.
 - **Insufficient credits:** Returns `402` with `{ "error": "insufficient_credits", "balance": "...", "required": "..." }` and does not create a usage event.
+
+---
+
+## Phase 2: Stripe Payments, Auto Top-Up & Local Webhook Testing
+
+### 1. Apply Phase 2 Migration & Seed
+```bash
+npx prisma migrate deploy
+npm run seed
+```
+
+### 2. Local Stripe Webhook Testing (Stripe CLI)
+Install the Stripe CLI, log in, and forward events to your local server:
+```bash
+stripe login
+stripe listen --forward-to localhost:3000/api/webhooks/stripe
+```
+Copy the `whsec_...` signing secret printed by `stripe listen` into `.env` as `STRIPE_WEBHOOK_SECRET`, then trigger test events:
+```bash
+stripe trigger checkout.session.completed
+stripe trigger payment_intent.succeeded
+stripe trigger payment_intent.payment_failed
+```
+
+### 3. Phase 2 Endpoints
+- `POST /api/v1/customers/:externalId/topup` — Create Stripe Checkout session (`setup_future_usage: "off_session"`)
+- `PUT /api/v1/customers/:externalId/auto-topup` — Configure `{ enabled, threshold, amount }`
+- `POST /api/webhooks/stripe` — Idempotent Stripe webhook handler
+- `GET /api/health` — Database & service health check
+- `GET /api/dashboard/export?type=usage|transactions` — CSV export
+- `/portal/:token` — Hosted customer billing portal
+- `/docs` — Interactive API documentation & `packages/aiusage-sdk`

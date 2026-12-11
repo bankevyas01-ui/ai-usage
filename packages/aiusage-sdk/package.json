@@ -1,0 +1,8 @@
+{
+  "name": "aiusage-sdk",
+  "version": "0.1.0",
+  "description": "Lightweight TypeScript/JavaScript SDK for AIUsage Smart AI Billing Platform",
+  "main": "index.ts",
+  "types": "index.ts",
+  "license": "MIT"
+}

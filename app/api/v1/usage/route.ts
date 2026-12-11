@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { authenticateApiKey } from "@/lib/auth";
+import { corsPreflightResponse, withCors } from "@/lib/cors";
 import { handleApiError } from "@/lib/errors";
 import { calculateCost } from "@/lib/pricing";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -27,11 +28,15 @@ const usageEventSchema = z.object({
     ),
 });
 
+export async function OPTIONS(request: Request) {
+  return corsPreflightResponse(request);
+}
+
 export async function POST(request: Request) {
   try {
-    checkRateLimit(`ip:${getClientIp(request)}`);
+    await checkRateLimit(`ip:${getClientIp(request)}`);
     const { developerId, apiKeyId } = await authenticateApiKey(request);
-    checkRateLimit(`key:${apiKeyId}`);
+    await checkRateLimit(`key:${apiKeyId}`);
     const body = await parseJsonBody(request, usageEventSchema);
 
     const cost = await calculateCost(
@@ -54,15 +59,18 @@ export async function POST(request: Request) {
       metadata: body.metadata as Prisma.InputJsonValue,
     });
 
-    return NextResponse.json(
-      {
-        eventId: result.eventId,
-        cost: result.cost,
-        remainingBalance: result.remainingBalance,
-      },
-      { status: result.idempotentReplay ? 200 : 201 }
+    return withCors(
+      NextResponse.json(
+        {
+          eventId: result.eventId,
+          cost: result.cost,
+          remainingBalance: result.remainingBalance,
+        },
+        { status: result.idempotentReplay ? 200 : 201 }
+      ),
+      request
     );
   } catch (err) {
-    return handleApiError(err);
+    return withCors(handleApiError(err), request);
   }
 }
