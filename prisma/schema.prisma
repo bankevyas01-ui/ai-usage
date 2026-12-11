@@ -1,0 +1,123 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WalletTransactionType {
+  TOPUP
+  USAGE
+  REFUND
+  ADJUSTMENT
+}
+
+model Developer {
+  id           String   @id @default(cuid())
+  authId       String   @unique
+  email        String   @unique
+  name         String?
+  passwordHash String?
+  createdAt    DateTime @default(now())
+
+  apiKeys      ApiKey[]
+  customers    Customer[]
+  modelPricing ModelPricing[]
+  usageEvents  UsageEvent[]
+}
+
+model ApiKey {
+  id          String    @id @default(cuid())
+  developerId String
+  name        String
+  keyHash     String    @unique
+  keyPrefix   String
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  developer Developer @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId])
+}
+
+model Customer {
+  id          String   @id @default(cuid())
+  developerId String
+  externalId  String
+  email       String?
+  name        String?
+  createdAt   DateTime @default(now())
+
+  developer   Developer    @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  wallet      Wallet?
+  usageEvents UsageEvent[]
+
+  @@unique([developerId, externalId])
+  @@index([developerId])
+}
+
+model ModelPricing {
+  id               String   @id @default(cuid())
+  developerId      String
+  provider         String
+  model            String
+  inputPricePer1K  Decimal  @db.Decimal(18, 8)
+  outputPricePer1K Decimal  @db.Decimal(18, 8)
+  currency         String   @default("USD")
+  createdAt        DateTime @default(now())
+
+  developer Developer @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@unique([developerId, provider, model])
+  @@index([developerId])
+}
+
+model UsageEvent {
+  id           String   @id @default(cuid())
+  eventId      String   @unique
+  developerId  String
+  customerId   String
+  provider     String
+  model        String
+  inputTokens  Int
+  outputTokens Int
+  totalTokens  Int
+  cost         Decimal  @db.Decimal(18, 8)
+  metadata     Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  developer Developer @relation(fields: [developerId], references: [id], onDelete: Cascade)
+  customer  Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, createdAt])
+  @@index([customerId, createdAt])
+}
+
+model Wallet {
+  id         String   @id @default(cuid())
+  customerId String   @unique
+  balance    Decimal  @db.Decimal(18, 8)
+  currency   String   @default("USD")
+  updatedAt  DateTime @updatedAt
+
+  customer     Customer            @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+}
+
+model WalletTransaction {
+  id           String                @id @default(cuid())
+  walletId     String
+  type         WalletTransactionType
+  amount       Decimal               @db.Decimal(18, 8)
+  balanceAfter Decimal               @db.Decimal(18, 8)
+  referenceId  String?
+  description  String?
+  createdAt    DateTime              @default(now())
+
+  wallet Wallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+}
